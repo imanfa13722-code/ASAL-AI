@@ -40,11 +40,37 @@ function getHistory(history) {
         }));
 }
 
-// موتور اول: Gemini
+async function readResponse(response) {
+    const text = await response.text();
+
+    let data;
+
+    try {
+        data = JSON.parse(text);
+    } catch {
+        throw new Error(
+            `Invalid server response: ${text.slice(0, 300)}`
+        );
+    }
+
+    if (!response.ok) {
+        throw new Error(
+            `HTTP ${response.status}: ${
+                data.error?.message || "API request failed"
+            }`
+        );
+    }
+
+    return data;
+}
+
+// GEMINI ENGINE
 async function gemini(history) {
     const key = process.env.GEMINI_API_KEY;
 
-    if (!key) throw new Error("Gemini key missing");
+    if (!key) {
+        throw new Error("GEMINI_API_KEY is missing");
+    }
 
     const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 
@@ -70,33 +96,36 @@ async function gemini(history) {
         }
     );
 
-    const data = await response.json();
-
-    if (!response.ok) {
-        throw new Error(data.error?.message || "Gemini failed");
-    }
+    const data = await readResponse(response);
 
     const reply = data.candidates?.[0]?.content?.parts
         ?.map(p => p.text || "")
         .join("")
         .trim();
 
-    if (!reply) throw new Error("Empty Gemini response");
+    if (!reply) {
+        throw new Error(
+            data.promptFeedback?.blockReason ||
+            "Gemini returned an empty response"
+        );
+    }
 
     return reply;
 }
 
-// موتور دوم: سرویس‌های سازگار با OpenAI API
+// OPENAI ENGINE
 async function openAICompatible(history) {
     const key = process.env.OPENAI_API_KEY;
     const model = process.env.OPENAI_MODEL;
-    const base = (
-        process.env.OPENAI_BASE_URL || "https://api.openai.com/v1"
-    ).replace(/\/+$/, "");
 
     if (!key || !model) {
-        throw new Error("Second engine not configured");
+        throw new Error("OpenAI is not configured");
     }
+
+    const base = (
+        process.env.OPENAI_BASE_URL ||
+        "https://api.openai.com/v1"
+    ).replace(/\/+$/, "");
 
     const messages = [
         { role: "system", content: SYSTEM_PROMPT },
@@ -121,22 +150,18 @@ async function openAICompatible(history) {
         }
     );
 
-    const data = await response.json();
-
-    if (!response.ok) {
-        throw new Error(data.error?.message || "Second engine failed");
-    }
+    const data = await readResponse(response);
 
     const reply = data.choices?.[0]?.message?.content;
 
-    if (typeof reply !== "string" || !reply.trim()) {
-        throw new Error("Empty second engine response");
+    if (!reply || typeof reply !== "string") {
+        throw new Error("OpenAI returned an empty response");
     }
 
     return reply.trim();
 }
 
-// انتخاب خودکار موتور
+// SMART ENGINE
 async function smartEngine(history, selected) {
 
     const engines = {
@@ -148,13 +173,24 @@ async function smartEngine(history, selected) {
         ? ["gemini", "openai"]
         : [selected];
 
-    let errors = [];
+    const errors = [];
 
     for (const name of order) {
+
+        if (name === "openai") {
+            if (!process.env.OPENAI_API_KEY ||
+                !process.env.OPENAI_MODEL) {
+                console.log("OpenAI skipped: not configured");
+                continue;
+            }
+        }
+
         try {
-            if (!engines[name]) continue;
+            console.log("Trying engine:", name);
 
             const reply = await engines[name](history);
+
+            console.log("Engine success:", name);
 
             return {
                 reply,
@@ -162,25 +198,37 @@ async function smartEngine(history, selected) {
             };
 
         } catch (error) {
-            console.error(name + " error:", error.message);
-            errors.push(name);
+
+            console.error(
+                name + " error:",
+                error.message
+            );
+
+            errors.push({
+                engine: name,
+                error: error.message
+            });
         }
     }
 
+    const details = errors
+        .map(x => x.engine + ": " + x.error)
+        .join(" | ");
+
     throw new Error(
-        "All configured AI engines failed: " + errors.join(", ")
+        details || "No AI engine is configured"
     );
 }
 
-// وضعیت سرور
+// HEALTH
 app.get("/health", (req, res) => {
     res.json({
         status: "ASAL AI online",
-        version: "2.0"
+        version: "3.0"
     });
 });
 
-// وضعیت موتورهای متصل
+// PROVIDERS
 app.get("/api/providers", (req, res) => {
     res.json({
         gemini: Boolean(process.env.GEMINI_API_KEY),
@@ -191,12 +239,16 @@ app.get("/api/providers", (req, res) => {
     });
 });
 
-// چت اصلی
+// CHAT
 app.post("/api/chat", async (req, res) => {
+
     try {
+
         const history = getHistory(req.body.history);
 
-        if (!history.length || !history.some(x => x.role === "user")) {
+        if (!history.length ||
+            !history.some(x => x.role === "user")) {
+
             return res.status(400).json({
                 error: "Message is empty"
             });
@@ -219,14 +271,16 @@ app.post("/api/chat", async (req, res) => {
         });
 
     } catch (error) {
+
         console.error("ASAL error:", error.message);
 
         res.status(502).json({
-            error: "AI engines unavailable"
+            error: "AI engines unavailable",
+            details: error.message
         });
     }
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-    console.log("ASAL AI V2 running on port " + PORT);
+    console.log("ASAL AI V3 running on port " + PORT);
 });
