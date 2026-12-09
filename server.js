@@ -1,5 +1,4 @@
 const express = require("express");
-const path = require("path");
 
 const app = express();
 const PORT = process.env.PORT || 10000;
@@ -48,31 +47,29 @@ async function readResponse(response) {
     try {
         data = JSON.parse(text);
     } catch {
-        throw new Error(
-            `Invalid server response: ${text.slice(0, 300)}`
-        );
+        throw new Error("Invalid API response: " + text.slice(0, 200));
     }
 
     if (!response.ok) {
         throw new Error(
-            `HTTP ${response.status}: ${
-                data.error?.message || "API request failed"
-            }`
+            `HTTP ${response.status}: ${data.error?.message || "API failed"}`
         );
     }
 
     return data;
 }
 
-// GEMINI ENGINE
+// GEMINI
 async function gemini(history) {
-    const key = process.env.GEMINI_API_KEY;
+    const key = (process.env.GEMINI_API_KEY || "").trim();
 
     if (!key) {
         throw new Error("GEMINI_API_KEY is missing");
     }
 
-    const model = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+    const model = (
+        process.env.GEMINI_MODEL || "gemini-2.5-flash"
+    ).trim();
 
     const contents = history.map(x => ({
         role: x.role === "assistant" ? "model" : "user",
@@ -105,27 +102,25 @@ async function gemini(history) {
 
     if (!reply) {
         throw new Error(
-            data.promptFeedback?.blockReason ||
-            "Gemini returned an empty response"
+            data.promptFeedback?.blockReason || "Empty Gemini response"
         );
     }
 
     return reply;
 }
 
-// OPENAI ENGINE
+// OPENAI
 async function openAICompatible(history) {
-    const key = process.env.OPENAI_API_KEY;
-    const model = process.env.OPENAI_MODEL;
+    const key = (process.env.OPENAI_API_KEY || "").trim();
+    const model = (process.env.OPENAI_MODEL || "").trim();
 
     if (!key || !model) {
-        throw new Error("OpenAI is not configured");
+        throw new Error("OpenAI not configured");
     }
 
     const base = (
-        process.env.OPENAI_BASE_URL ||
-        "https://api.openai.com/v1"
-    ).replace(/\/+$/, "");
+        process.env.OPENAI_BASE_URL || "https://api.openai.com/v1"
+    ).trim().replace(/\/+$/, "");
 
     const messages = [
         { role: "system", content: SYSTEM_PROMPT },
@@ -155,7 +150,7 @@ async function openAICompatible(history) {
     const reply = data.choices?.[0]?.message?.content;
 
     if (!reply || typeof reply !== "string") {
-        throw new Error("OpenAI returned an empty response");
+        throw new Error("Empty OpenAI response");
     }
 
     return reply.trim();
@@ -163,26 +158,22 @@ async function openAICompatible(history) {
 
 // SMART ENGINE
 async function smartEngine(history, selected) {
-
     const engines = {
         gemini,
         openai: openAICompatible
     };
 
-    let order = selected === "auto"
+    const order = selected === "auto"
         ? ["gemini", "openai"]
         : [selected];
 
     const errors = [];
 
     for (const name of order) {
-
-        if (name === "openai") {
-            if (!process.env.OPENAI_API_KEY ||
-                !process.env.OPENAI_MODEL) {
-                console.log("OpenAI skipped: not configured");
-                continue;
-            }
+        if (name === "openai" &&
+            (!process.env.OPENAI_API_KEY ||
+             !process.env.OPENAI_MODEL)) {
+            continue;
         }
 
         try {
@@ -192,46 +183,31 @@ async function smartEngine(history, selected) {
 
             console.log("Engine success:", name);
 
-            return {
-                reply,
-                engine: name
-            };
+            return { reply, engine: name };
 
         } catch (error) {
-
-            console.error(
-                name + " error:",
-                error.message
-            );
-
-            errors.push({
-                engine: name,
-                error: error.message
-            });
+            console.error(name + " error:", error.message);
+            errors.push(name + ": " + error.message);
         }
     }
 
-    const details = errors
-        .map(x => x.engine + ": " + x.error)
-        .join(" | ");
-
-    throw new Error(
-        details || "No AI engine is configured"
-    );
+    throw new Error(errors.join(" | ") || "No engine configured");
 }
 
 // HEALTH
 app.get("/health", (req, res) => {
     res.json({
         status: "ASAL AI online",
-        version: "3.0"
+        version: "4.0"
     });
 });
 
 // PROVIDERS
 app.get("/api/providers", (req, res) => {
     res.json({
-        gemini: Boolean(process.env.GEMINI_API_KEY),
+        gemini: Boolean(
+            (process.env.GEMINI_API_KEY || "").trim()
+        ),
         openai: Boolean(
             process.env.OPENAI_API_KEY &&
             process.env.OPENAI_MODEL
@@ -241,14 +217,10 @@ app.get("/api/providers", (req, res) => {
 
 // CHAT
 app.post("/api/chat", async (req, res) => {
-
     try {
-
         const history = getHistory(req.body.history);
 
-        if (!history.length ||
-            !history.some(x => x.role === "user")) {
-
+        if (!history.length || !history.some(x => x.role === "user")) {
             return res.status(400).json({
                 error: "Message is empty"
             });
@@ -271,7 +243,6 @@ app.post("/api/chat", async (req, res) => {
         });
 
     } catch (error) {
-
         console.error("ASAL error:", error.message);
 
         res.status(502).json({
@@ -282,5 +253,5 @@ app.post("/api/chat", async (req, res) => {
 });
 
 app.listen(PORT, "0.0.0.0", () => {
-    console.log("ASAL AI V3 running on port " + PORT);
+    console.log("ASAL AI V4 running on port " + PORT);
 });
