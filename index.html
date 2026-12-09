@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#080d19">
 <title>ASAL AI</title>
+
 <style>
 *{box-sizing:border-box}
 body{
@@ -14,7 +15,7 @@ body{
  display:flex;flex-direction:column
 }
 header{
- padding:20px 16px;background:#101a2b;
+ padding:18px 16px;background:#101a2b;
  border-bottom:1px solid #263957;
  display:flex;align-items:center;gap:12px
 }
@@ -66,6 +67,7 @@ button:disabled{opacity:.5}
 footer{text-align:center;color:#61758f;font-size:11px;padding:8px}
 </style>
 </head>
+
 <body>
 <header>
  <div class="logo">A</div>
@@ -73,7 +75,7 @@ footer{text-align:center;color:#61758f;font-size:11px;padding:8px}
   <h2>ASAL AI</h2>
   <small>دستیار هوشمند چندمنظوره</small>
  </div>
- <div class="status">● آماده</div>
+ <div class="status" id="status">● آماده</div>
 </header>
 
 <main>
@@ -93,83 +95,128 @@ footer{text-align:center;color:#61758f;font-size:11px;padding:8px}
   <textarea id="message" placeholder="پیامت را بنویس..." rows="1"></textarea>
   <button id="send" onclick="sendMessage()">ارسال</button>
  </div>
- <footer>ASAL AI • نسخه اولیه</footer>
+
+ <footer>ASAL AI • نسخه 2.1</footer>
 </main>
 
 <script>
+const API="/api/chat";
 const chat=document.getElementById("chat");
 const input=document.getElementById("message");
 const send=document.getElementById("send");
+const statusText=document.getElementById("status");
+
 let history=[];
 
 try{
- history=JSON.parse(localStorage.getItem("asal_history")||"[]");
+ const saved=JSON.parse(localStorage.getItem("asal_history")||"[]");
+ if(Array.isArray(saved)){
+  history=saved.filter(x=>
+   x && ["user","bot"].includes(x.role) &&
+   typeof x.text==="string"
+  );
+ }
 }catch(e){history=[]}
 
 function save(){
  localStorage.setItem("asal_history",JSON.stringify(history));
 }
+
 function render(){
  chat.innerHTML="";
+
  history.forEach(item=>{
   const div=document.createElement("div");
   div.className="msg "+item.role;
   div.textContent=item.text;
   chat.appendChild(div);
  });
+
  document.getElementById("welcome").style.display=
  history.length?"none":"block";
+
  window.scrollTo(0,document.body.scrollHeight);
 }
+
 function add(role,text){
  history.push({role,text});
  save();
  render();
 }
+
 async function sendMessage(){
  const text=input.value.trim();
- if(!text)return;
+ if(!text || send.disabled)return;
+
  add("user",text);
  input.value="";
  send.disabled=true;
+ statusText.textContent="● در حال اتصال";
+
  const waiting=document.createElement("div");
  waiting.className="msg bot";
- waiting.textContent="در حال دریافت پاسخ...";
+ waiting.textContent="ASAL در حال فکر کردن...";
  chat.appendChild(waiting);
 
  try{
-  const response=await fetch("/api/chat",{
+  const serverHistory=history.slice(-12).map(item=>({
+   role:item.role==="bot"?"assistant":"user",
+   text:item.text
+  }));
+
+  const response=await fetch(API,{
    method:"POST",
    headers:{"Content-Type":"application/json"},
-   body:JSON.stringify({message:text,history:history.slice(-12)})
+   body:JSON.stringify({
+    history:serverHistory,
+    provider:"auto"
+   })
   });
-  if(!response.ok)throw new Error("HTTP "+response.status);
+
   const data=await response.json();
+
+  if(!response.ok){
+   throw new Error(data.error||"خطای سرور: "+response.status);
+  }
+
+  if(!data.reply){
+   throw new Error("پاسخ هوش مصنوعی خالی است");
+  }
+
   waiting.remove();
-  add("bot",data.reply||data.answer||"پاسخی دریافت نشد.");
+  add("bot",data.reply);
+  statusText.textContent="● آنلاین";
+
  }catch(error){
   waiting.remove();
-  add("bot","اتصال موتور هوش مصنوعی هنوز راه‌اندازی نشده است. پس از اتصال سرور، گفتگو فعال می‌شود.");
+  add("bot","خطا در اتصال:\n"+error.message);
+  statusText.textContent="● خطا";
  }
+
  send.disabled=false;
  input.focus();
 }
+
 function newChat(){
  history=[];
  save();
  render();
 }
+
 function clearChat(){
- if(confirm("تمام تاریخچه گفتگو پاک شود؟"))newChat();
+ if(confirm("تمام تاریخچه گفتگو پاک شود؟")){
+  newChat();
+ }
 }
+
 input.addEventListener("keydown",e=>{
  if(e.key==="Enter"&&!e.shiftKey){
   e.preventDefault();
   sendMessage();
  }
 });
+
 render();
 </script>
 </body>
-  </html>
-  
+</html>
